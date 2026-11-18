@@ -1,0 +1,64 @@
+{
+  "capture": "session-sm4.pcap",
+  "saf": 2,
+  "mac_len": 16,
+  "local_id": "010203",
+  "remote_id": "040506",
+  "key_file": "testdata/keys/sm4.key",
+  "produced_by": "peer.exe (ref_code harness), client 127.0.0.1:4101 -> faultproxy -> server 127.0.0.1:4100",
+  "packets": [
+    {
+      "i": 1, "dir": "c->s", "total": 32, "len_field": 30,
+      "version": 1, "app_type": 0, "sn": 0, "nr": 0,
+      "ale_type": 1, "ale_type_name": "AU1", "crc": "614c",
+      "au1": { "caller": "010203", "callee": "040506", "service_class": 0 },
+      "sapdu": { "type": 1, "name": "AU1", "sa": "010203", "saf": 2, "rb": "0000002900004823" },
+      "note": "RB is random; caller/callee/service class are the asserted fields"
+    },
+    {
+      "i": 2, "dir": "s->c", "total": 43, "len_field": 41,
+      "version": 1, "app_type": 0, "sn": 0, "nr": 1,
+      "ale_type": 2, "ale_type_name": "AU2", "crc": "22d7",
+      "au2": { "local_id": "040506" },
+      "sapdu": {
+        "type": 2, "name": "AU2", "sa": "040506", "saf": 2,
+        "ra": "0000002900004823", "mac_len": 16
+      },
+      "note": "AU2 carries the server's own nonce RA; RB only enters the MAC input"
+    },
+    {
+      "i": 3, "dir": "c->s", "total": 27, "len_field": 25,
+      "version": 1, "app_type": 0, "sn": 1, "nr": 1,
+      "ale_type": 3, "ale_type_name": "DT", "crc": "5c4b",
+      "sapdu": { "type": 3, "name": "AU3", "direction": 0, "mac_len": 16 },
+      "note": "AU3 is carried in an ALEPKT of type DT"
+    },
+    {
+      "i": 4, "dir": "s->c", "total": 27, "len_field": 25,
+      "version": 1, "app_type": 0, "sn": 1, "nr": 1,
+      "ale_type": 3, "ale_type_name": "DT", "crc": "5c4b",
+      "sapdu": { "type": 9, "name": "AR", "direction": 1, "mac_len": 16 },
+      "note": "same ALE header as packet 3, so the CRC is identical"
+    },
+    {
+      "i": 5, "dir": "s->c", "total": 44, "len_field": 42,
+      "version": 1, "app_type": 0, "sn": 2, "nr": 1,
+      "ale_type": 3, "ale_type_name": "DT", "crc": "8414",
+      "sapdu": {
+        "type": 5, "name": "DT", "direction": 1,
+        "payload_ascii": "HELLO-FROM-SERVER", "payload_hex": "48454c4c4f2d46524f4d2d534552564552",
+        "mac_len": 16
+      }
+    },
+    {
+      "i": 6, "dir": "c->s", "total": 44, "len_field": 42,
+      "version": 1, "app_type": 0, "sn": 2, "nr": 1,
+      "ale_type": 3, "ale_type_name": "DT", "crc": "8414",
+      "sapdu": {
+        "type": 5, "name": "DT", "direction": 0,
+        "payload_ascii": "HELLO-FROM-CLIENT", "payload_hex": "48454c4c4f2d46524f4d2d434c49454e54",
+        "mac_len": 16
+      }
+    }
+  ]
+}

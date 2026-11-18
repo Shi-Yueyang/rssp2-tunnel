@@ -1,0 +1,29 @@
+tunnels:
+  - name: ticket
+    listen: 127.0.0.1:9501        # local app connects here
+    peer: 10.1.2.3:4021           # RSSP-2 peer endpoint
+    local_id: 0x01010203         # high byte = CTCS-ID type, low 24 bits = ID
+    remote_id: 0x01040506
+    saf: 2                        # 1 = 3DES (24-byte key), 2 = SM4 (16-byte key)
+    key: 00112233445566778899aabbccddeeff
+
+  - name: payment
+    listen: 127.0.0.1:9502
+    peer: 10.1.2.3:4021
+    local_id: 0x07010207
+    remote_id: 0x07040506
+    saf: 1
+    key: 00112233445566778899aabbccddeeff0011223344556677
+    # policy: replace             # second local app connection: replace | reject (default replace)
+    # queue_bytes: 4194304        # bounded send queue in bytes (default 4 MiB)
+    # period: 10ms                # scheduler tick (default 10ms)
+    # max_dts_per_tick: 128       # DTs emitted per tick (default 128)
+    # connect_from: 10.1.2.10:4022  # outbound source IPv4:port (default: OS chooses)
+    #                             # one port may be shared by tunnels to different peers;
+    #                             # restarts and reconnects reuse it immediately (no TIME_WAIT)
+    # connect_mode: always        # always: connect at start, DI on quit (default)
+    #                             # app: handshake on local app connect, DI on app termination
+    # alepkt_version: 0           # ALE header version byte (default 0)
+    # application_type: 0x10      # ALE application type byte (default 0x10)
+    # service_class: 3            # AU1 service class byte (default 3)
+    # n_r_flag: 1                 # N/R header flag, 0 or 1 (default 1)

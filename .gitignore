@@ -1,0 +1,54 @@
+# Vendor reference sources: read-only oracle, not part of this repository.
+/ref_code/
+
+# Design and roadmap documents.
+/docs/
+
+# Build outputs.
+/build/
+/scripts/peer/build/
+/scripts/peer/build-linux/
+
+# Binaries and object files.
+*.exe
+*.obj
+*.o
+*.a
+*.lib
+*.dll
+*.pdb
+*.ilk
+*.exp
+*.so
+*.dylib
+
+# Local run artifacts. Golden captures and relay logs under testdata/ stay.
+rssp2d.status.json
+*.log
+!/testdata/captures/*.log
+*.pcap
+!/testdata/captures/*.pcap
+*.tmp
+*.temp
+/.rssp2d-status-*
+/out/
+
+# Generated test payloads (see testdata/payloads/README.md).
+/testdata/payloads/*.bin
+
+# Go test artifacts.
+*.test
+coverage.out
+*.prof
+
+# Editors and OS metadata.
+.vs/
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+**.log
+**.pcap
