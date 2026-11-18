@@ -97,6 +97,12 @@ reference stack, and both ends must configure the same value. Use values above
 7 only when your peer does. A value narrower than 32 bits is accepted and
 means type 0, so `0x010203` equals `0x00010203`.
 
+An AU2 that disagrees with the configured IDs, type, SaF, SA or MAC does not
+fail the handshake. The tunnel logs `warning: AU2 … (continuing)`, uses the RA
+the packet carries and goes on to AU3; the peer's AU3 check and the tunnel's AR
+check still decide whether the session comes up. Only an AU2 too short to carry
+RA (13-byte SAPDU) ends the attempt immediately.
+
 The four ALE header values select what the tunnel puts in every packet it
 sends. Their defaults come from a working real-device AU1 (version `0`,
 application type `0x10`, service class `3`, N/R `1`); set them only if the

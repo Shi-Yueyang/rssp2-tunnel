@@ -111,8 +111,9 @@ library (`CFM_Interface_Post_Process`, `SFM_API`), so they need no glue.
 - The Go client (`rssp2d <config.yaml>`, formerly `rssp2d serve`) completes
   AU1→AU2→AU3→AR for both SaF values; the harness accepts AU3 and answers
   with AR.
-- A wrong AU2 MAC from the client produces a wire DI with reason 4
+- At a ref_code client, a wrong AU2 MAC produces a wire DI with reason 4
   (invalid MAC) and sub-reason 2 (error in AU2), matching the reference
-  stack's `MASL_Impt_Disconnect_Request`.
+  stack's `MASL_Impt_Disconnect_Request`. (rssp2d's client instead logs an
+  AU2 warning and continues; see `docs/design.md` §7.6.)
 - Reason code `0xB0091D02` (reason 7, sub 3) is the timeout path;
   `0xB0051803` (server expecting AU3) appears if a DI arrives mid-handshake.

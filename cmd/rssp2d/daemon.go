@@ -117,6 +117,9 @@ func newTunnel(tc config.Tunnel) (*tunnel, error) {
 			ServiceClass: tc.ServiceClass,
 		},
 		Timeout: tc.HandshakeTimeout,
+		// AU2 mismatches are warnings, not failures; keep Logf nil so packet
+		// hex logging stays off unless a debugger sets it.
+		Warnf: t.logf,
 	}
 	app, err := appnet.Listen(tc.Listen, appnet.Options{
 		Policy:        tc.Policy,

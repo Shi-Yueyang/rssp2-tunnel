@@ -8,8 +8,11 @@
 //	AR  <-   ALE type 3 (DT), SAPDU type 9, MAC only
 //
 // Every handshake MAC is computed over the input encodings in internal/mac.
-// A MAC failure on AU2 is answered with a DI carrying reason 4 (invalid MAC)
-// and sub-reason 2 (error in AU2), mirroring the reference stack.
+// AU2 is advisory: its fields are checked against the tunnel config and every
+// disagreement is logged as a warning, but the handshake continues with the
+// RA the packet carries. The peer's AU3 verification and this client's AR
+// verification remain strict; a wrong AR is answered with a DI carrying
+// reason 4 (invalid MAC) and sub-reason 4 (error in AR).
 package engine
 
 import (
@@ -40,7 +43,10 @@ type Config struct {
 	// against it.
 	Header  codec.HeaderFields
 	Timeout time.Duration
-	Logf    func(format string, args ...any)
+	// Logf receives verbose packet logging. Warnf receives AU2 mismatches that
+	// do not stop the handshake; when nil they fall back to Logf.
+	Logf  func(format string, args ...any)
+	Warnf func(format string, args ...any)
 }
 
 // Session is an established MASL connection.
@@ -110,6 +116,56 @@ func logf(cfg Config, format string, args ...any) {
 	if cfg.Logf != nil {
 		cfg.Logf(format, args...)
 	}
+}
+
+func warnf(cfg Config, format string, args ...any) {
+	f := cfg.Warnf
+	if f == nil {
+		f = cfg.Logf
+	}
+	if f != nil {
+		f("warning: "+format, args...)
+	}
+}
+
+// au2Issues lists the ways an AU2 disagrees with the configured tunnel. The
+// client logs all of them and continues; AU2 is advisory here, while the
+// peer's AU3 check and the local AR check remain strict. parseErr is the
+// error ParseSAPDU returned, if any.
+func au2Issues(pkt *codec.ALEPKT, sp *codec.SAPDU, parseErr error, cfg Config) []string {
+	var issues []string
+	if got := pkt.LocalID & 0xFFFFFF; got != cfg.RemoteID {
+		issues = append(issues, fmt.Sprintf("local ID %06x does not match configured remote ID %06x", got, cfg.RemoteID))
+	}
+	// The 4-byte ALE field carries the server's type as a full byte; the SAPDU
+	// ETY bits carry only its low three bits (the reference stack builds both
+	// with `type << 5` into a byte). Compare each encoding at its own width.
+	if got := uint8(pkt.LocalID >> 24); got != cfg.RemoteIDType {
+		issues = append(issues, fmt.Sprintf("CTCS-ID type %d does not match configured %d", got, cfg.RemoteIDType))
+	}
+	if parseErr != nil {
+		issues = append(issues, fmt.Sprintf("SAPDU: %v", parseErr))
+	}
+	if sp == nil {
+		return issues
+	}
+	if sp.Type != codec.SAPDUTypeAU2 {
+		issues = append(issues, fmt.Sprintf("SAPDU type is %s, expected AU2", sp.Name()))
+		return issues // the field layout below is AU2's
+	}
+	if want := cfg.RemoteIDType & codec.SAPDUIDTypeMask; sp.IDType != want {
+		issues = append(issues, fmt.Sprintf("SAPDU CTCS-ID type %d does not match configured %d (low three bits %d)", sp.IDType, cfg.RemoteIDType, want))
+	}
+	if sp.SAF != cfg.SAF {
+		issues = append(issues, fmt.Sprintf("SaF %d does not match configured %d", sp.SAF, cfg.SAF))
+	}
+	if sp.SA != cfg.RemoteID {
+		issues = append(issues, fmt.Sprintf("SA %06x does not match configured remote ID %06x", sp.SA, cfg.RemoteID))
+	}
+	if want := mac.MacSize(cfg.SAF); len(sp.MAC) != want {
+		issues = append(issues, fmt.Sprintf("MAC is %d bytes, want %d", len(sp.MAC), want))
+	}
+	return issues
 }
 
 func hexdump(b []byte) string { return hex.EncodeToString(b) }
@@ -200,46 +256,35 @@ func HandshakeContext(ctx context.Context, cfg Config) (*Session, error) {
 	if pkt.Type != codec.ALETypeAU2 {
 		return nil, fmt.Errorf("expected AU2, got ALE type %s", pkt.TypeName())
 	}
-	if pkt.LocalID&0xFFFFFF != cfg.RemoteID {
-		return nil, fmt.Errorf("AU2 local ID %06x does not match remote ID %06x", pkt.LocalID&0xFFFFFF, cfg.RemoteID)
+	// AU2 is advisory on this client: every disagreement is logged and the
+	// handshake continues with the RA the packet carries. AU3 is still verified
+	// by the peer against its own key and IDs, and AR is still verified here,
+	// so a bogus AU2 cannot by itself produce a usable session; leniency only
+	// changes where a misconfiguration is reported. A packet too short to hold
+	// RA has no key material at all and remains fatal.
+	if len(pkt.SAPDU) < 13 {
+		return nil, fmt.Errorf("AU2 SAPDU is %d bytes, too short to carry an 8-byte RA", len(pkt.SAPDU))
 	}
-	// The 4-byte ALE field carries the server's type as a full byte; the
-	// SAPDU ETY bits carry only its low three bits (the reference stack
-	// builds both with `type << 5` into a byte). Check each encoding against
-	// its own width, so a configured type above 7 matches both.
-	if got := uint8(pkt.LocalID >> 24); got != cfg.RemoteIDType {
-		sendDI(conn, cfg, sess.txSN, 4, 2)
-		return nil, &ErrMAC{Message: fmt.Sprintf("AU2 CTCS-ID type %d does not match configured %d", got, cfg.RemoteIDType)}
+	// RA is at SAPDU[5:13] in every AU2 layout; take it from the fixed offset
+	// so a wrong SAPDU type or a bad declared MAC length cannot hide it.
+	sess.RA = append([]byte(nil), pkt.SAPDU[5:13]...)
+	sp, perr := codec.ParseSAPDU(pkt.SAPDU, mac.MacSize(cfg.SAF))
+	for _, issue := range au2Issues(pkt, sp, perr, cfg) {
+		warnf(cfg, "AU2 %s (continuing)", issue)
 	}
-	sp, err := codec.ParseSAPDU(pkt.SAPDU, mac.MacSize(cfg.SAF))
-	if err != nil {
-		return nil, fmt.Errorf("AU2 SAPDU: %w", err)
-	}
-	if sp.Type != codec.SAPDUTypeAU2 {
-		return nil, fmt.Errorf("expected AU2 SAPDU, got %s", sp.Name())
-	}
-	if want := cfg.RemoteIDType & codec.SAPDUIDTypeMask; sp.IDType != want {
-		sendDI(conn, cfg, sess.txSN, 4, 2)
-		return nil, &ErrMAC{Message: fmt.Sprintf("AU2 SAPDU CTCS-ID type %d does not match configured %d (low three bits %d)", sp.IDType, cfg.RemoteIDType, want)}
-	}
-	if sp.SAF != cfg.SAF {
-		return nil, fmt.Errorf("AU2 SaF %d does not match configured %d", sp.SAF, cfg.SAF)
-	}
-	if sp.SA != cfg.RemoteID {
-		return nil, fmt.Errorf("AU2 SA %06x does not match remote ID %06x", sp.SA, cfg.RemoteID)
-	}
-	if len(sp.Random) != 8 || len(sp.MAC) != mac.MacSize(cfg.SAF) {
-		return nil, fmt.Errorf("AU2 SAPDU has unexpected nonce/MAC length")
-	}
-	sess.RA = append([]byte(nil), sp.Random...)
+
 	ks, err := mac.DeriveKS(cfg.SAF, cfg.Key, sess.RB, sess.RA)
 	if err != nil {
 		return nil, err
 	}
 	sess.KS = ks
-	if !mac.Verify(ks, cfg.SAF, mac.InputAU2(cfg.LocalID, cfg.RemoteID, cfg.RemoteIDType, cfg.SAF, sess.RA, sess.RB), sp.MAC) {
-		sendDI(conn, cfg, sess.txSN, 4, 2)
-		return nil, &ErrMAC{Message: "AU2 (wrong key?)"}
+	// Verify only when the packet has the pieces the MAC input is made of;
+	// otherwise the mismatch above is the warning and there is nothing to add.
+	if sp != nil && sp.Type == codec.SAPDUTypeAU2 && sp.SAF == cfg.SAF &&
+		len(sp.MAC) == mac.MacSize(cfg.SAF) {
+		if !mac.Verify(ks, cfg.SAF, mac.InputAU2(cfg.LocalID, cfg.RemoteID, cfg.RemoteIDType, cfg.SAF, sess.RA, sess.RB), sp.MAC) {
+			warnf(cfg, "AU2 MAC verification failed (wrong key or nonce?) (continuing)")
+		}
 	}
 	sess.rxSN = pkt.SN
 

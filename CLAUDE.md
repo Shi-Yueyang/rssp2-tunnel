@@ -82,8 +82,10 @@ gofmt -l cmd internal
 Unit tests: `internal/mac` pins KS/MAC to the golden captures;
 `internal/config`, `internal/status` and `cmd/rssp2d` cover config
 validation, the status store, shutdown and both connect-mode lifecycles;
-`internal/engine` covers dialing two peers from one pinned source port. Everything else is verified
-end-to-end by the harness. Do not modify `ref_code/`; it is the oracle.
+`internal/engine` covers dialing two peers from one pinned source port, the
+pinned-source restart across TIME_WAIT, and the AU2 mismatch classification.
+Everything else is verified end-to-end by the harness. Do not modify `ref_code/`;
+it is the oracle.
 
 ## Architecture
 
@@ -134,6 +136,9 @@ end-to-end by the harness. Do not modify `ref_code/`; it is the oracle.
   otherwise refuse the next connect from that source to the same peer.
   `DisconnectAndClose` writes the DI, waits `diFlushDelay` (50 ms) so the
   reset does not discard it, then closes (`dial_test.go` pins the restart).
+  AU2 is advisory: `au2Issues` classifies every field mismatch, `warnf` logs
+  it through `Config.Warnf`, and the handshake continues with RA from the
+  packet. The peer's AU3 check and the local AR check remain the gates.
 - `internal/appnet/` — the local app listener: `replace`/`reject` policy,
   bounded send `Queue` (with `Discard` for app-driven teardown), synchronous
   delivery to the local app (slow local app = backpressure), `WaitForApp` so
@@ -175,9 +180,10 @@ end-to-end by the harness. Do not modify `ref_code/`; it is the oracle.
   each (`type<<24 | id`); any type byte except 3 is accepted (3 is reserved as
   invalid, `INVALID_CTCS_ID_TYPE`). The SAPDU byte and the AU2 MAC input hold
   only the type's low three bits (`type << 5` into a byte, as ref_code does),
-  so a type above 7 is truncated there. The client verifies the AU2 4-byte
-  field against the full configured remote type and the SAPDU ETY against
-  `type & 7`; a mismatch fails the AU2 MAC (DI 4/2).
+  so a type above 7 is truncated there. The client compares the AU2 4-byte
+  field with the full configured remote type and the SAPDU ETY with
+  `type & 7`; a mismatch is an AU2 warning (the handshake continues), not a
+  rejection.
 - AU1 carries the client nonce RB. **AU2 carries the server's own nonce RA,
   not an echo of RB.** The harness's unseeded `rand()` makes both often equal
   (41, 18467), which is a trap when reading captures.
@@ -195,8 +201,13 @@ end-to-end by the harness. Do not modify `ref_code/`; it is the oracle.
   `RA[0:4]||RB[0:4]` and `RA[4:8]||RB[4:8]`, then EDE(K3,K2,K1) over the first
   half. MAC: per-block XOR + encrypt with KS[0:8], then decrypt KS[8:16],
   then encrypt KS[16:24] (3DES); same CBC-MAC structure with SM4 (16 B).
-- Wrong AU2 MAC → client sends DI with reason 4, sub-reason 2, close byte
-  0xAA (SAPDU `10 04 02 aa`). Wrong AR → reason 4, sub-reason 4.
+- AU2 is advisory in this client: every field mismatch (IDs, full/truncated
+  type, SaF, SA, MAC, malformed SAPDU) is logged as `warning: AU2 …` through
+  `Config.Warnf` and the handshake continues with the RA at `SAPDU[5:13]`.
+  Only an AU2 shorter than 13 bytes is fatal, because it carries no RA. AU3 is
+  still verified by the peer and AR is still verified here, so a wrong key
+  shows up as a peer DI (reason 4, sub-reason 3) or an AR failure. Wrong AR →
+  client sends DI with reason 4, sub-reason 4, close byte 0xAA.
 
 ## Harness notes
 
