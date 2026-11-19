@@ -93,9 +93,9 @@ it is the oracle.
   installs signal handling; `daemon.go` is the supervisor: it binds every
   tunnel's `listen` address first (fail fast), then runs one goroutine per
   tunnel (`connect` → handshake → session → retry with backoff), prefixing
-  logs with `[name]`. `connect_mode: always` (default) keeps the secure
+  logs with `[name]`. `connect_mode: on-start` (default) keeps the secure
   connection up for the daemon's lifetime and sends DI 0,0 only on shutdown;
-  `connect_mode: app` handshakes when a local app connects and, when it
+  `connect_mode: on-tcp-connect` handshakes when a local app connects and, when it
   terminates, cancels the attempt (runSession's context watcher sends DI 0,0),
   discards that app's unsent queue, and waits for the next app (status
   `waiting`). Cancelling the context closes listeners, dials and sessions and
@@ -107,7 +107,7 @@ it is the oracle.
   the engine's 24-bit ID and type. Optional `policy`, `queue_bytes`, `period`,
   `max_dts_per_tick`, `connect_from`, `connect_mode`, `alepkt_version`,
   `application_type`, `service_class`, `n_r_flag`. Defaults replace / 4 MiB /
-  10 ms / 128, `connect_mode` always, ALE header 0 / 0x10 / 3 / 1;
+  10 ms / 128, `connect_mode` on-start, ALE header 0 / 0x10 / 3 / 1;
   `connect_from` defaults to nil (OS-chosen source). It accepts only a literal
   `IPv4:port` (`netip.ParseAddrPort`), rejects `0.0.0.0`, port 0, hostnames,
   IPv6 and a duplicate (source, peer) pair, and becomes
@@ -143,7 +143,7 @@ it is the oracle.
   bounded send `Queue` (with `Discard` for app-driven teardown), synchronous
   delivery to the local app (slow local app = backpressure), `WaitForApp` so
   early peer data is not discarded, `HasApp`, `DropCurrent` (a failed delivery
-  write drops only that app connection), and `EOFEndsApp` (set in app mode so
+  write drops only that app connection), and `EOFEndsApp` (set in on-tcp-connect mode so
   a clean FIN releases the secure connection).
 - `internal/status/` — multi-tunnel JSON status document
   (`Document`/`State`), written atomically through a mutex-protected `Store`

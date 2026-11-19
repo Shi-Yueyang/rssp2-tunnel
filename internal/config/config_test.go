@@ -56,8 +56,8 @@ func TestLoadDefaults(t *testing.T) {
 	if tun.ConnectFrom != nil {
 		t.Fatalf("connect_from = %v, want nil", tun.ConnectFrom)
 	}
-	if tun.ConnectMode != ConnectAlways {
-		t.Fatalf("connect_mode = %v, want always", tun.ConnectMode)
+	if tun.ConnectMode != ConnectOnStart {
+		t.Fatalf("connect_mode = %v, want on-start", tun.ConnectMode)
 	}
 	if tun.Policy != appnet.Replace {
 		t.Fatalf("policy = %v", tun.Policy)
@@ -82,7 +82,7 @@ func TestLoadOverridesAndTwoTunnels(t *testing.T) {
     application_type: 0x55
     service_class: 2
     n_r_flag: 0
-    connect_mode: app
+    connect_mode: on-tcp-connect
 
   - name: payment
     listen: 127.0.0.1:9502
@@ -113,14 +113,14 @@ func TestLoadOverridesAndTwoTunnels(t *testing.T) {
 	if a.ConnectFrom == nil || a.ConnectFrom.String() != "127.0.0.1:5022" {
 		t.Fatalf("connect_from = %v, want 127.0.0.1:5022", a.ConnectFrom)
 	}
-	if a.ConnectMode != ConnectOnApp {
-		t.Fatalf("connect_mode = %v, want app", a.ConnectMode)
+	if a.ConnectMode != ConnectOnTCPConnect {
+		t.Fatalf("connect_mode = %v, want on-tcp-connect", a.ConnectMode)
 	}
 	if b.ConnectFrom != nil {
 		t.Fatalf("second connect_from = %v, want nil", b.ConnectFrom)
 	}
-	if b.ConnectMode != ConnectAlways {
-		t.Fatalf("second connect_mode = %v, want always", b.ConnectMode)
+	if b.ConnectMode != ConnectOnStart {
+		t.Fatalf("second connect_mode = %v, want on-start", b.ConnectMode)
 	}
 	if b.SAF != 1 || len(b.Key) != 24 || b.Policy != appnet.Replace {
 		t.Fatalf("second tunnel: %+v", b)
@@ -244,7 +244,7 @@ func TestLoadErrors(t *testing.T) {
 		{"application_type negative", minimal + "    application_type: -1\n", "0..255"},
 		{"service_class too wide", minimal + "    service_class: 256\n", "0..255"},
 		{"n_r_flag out of range", minimal + "    n_r_flag: 2\n", "0 or 1"},
-		{"bad connect_mode", minimal + "    connect_mode: never\n", "always or app"},
+		{"bad connect_mode", minimal + "    connect_mode: never\n", "on-start or on-tcp-connect"},
 		{"bad key", strings.Replace(minimal, "00112233445566778899aabbccddeeff", "0011", 1), "16 bytes"},
 		{"reserved id type", strings.Replace(minimal, `"0x01040506"`, `"0x03040506"`, 1), "reserved"},
 		{"id over 32 bits", strings.Replace(minimal, `"0x01010203"`, `"0x101020304"`, 1), "invalid ID"},

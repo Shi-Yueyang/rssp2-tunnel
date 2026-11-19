@@ -128,7 +128,7 @@ func newTunnel(tc config.Tunnel) (*tunnel, error) {
 		OnCurrentGone: t.onAppGone,
 		// With the app-driven lifecycle a clean app close (FIN) must release
 		// the secure connection too, not just a failed socket.
-		EOFEndsApp: tc.ConnectMode == config.ConnectOnApp,
+		EOFEndsApp: tc.ConnectMode == config.ConnectOnTCPConnect,
 	})
 	if err != nil {
 		return nil, err
@@ -139,11 +139,11 @@ func newTunnel(tc config.Tunnel) (*tunnel, error) {
 }
 
 // onAppGone applies the tunnel's lifecycle to the local app closing. In
-// app-driven mode it cancels the attempt in flight; runSession's context
+// on-tcp-connect mode it cancels the attempt in flight; runSession's context
 // watcher then sends DI 0,0 and closes the session, and the run loop waits
-// for the next app. In always mode the secure connection stays up.
+// for the next app. In on-start mode the secure connection stays up.
 func (t *tunnel) onAppGone(net.Conn) {
-	if t.cfg.ConnectMode != config.ConnectOnApp {
+	if t.cfg.ConnectMode != config.ConnectOnTCPConnect {
 		t.logf("local app closed; keeping the secure connection")
 		return
 	}
@@ -170,10 +170,10 @@ func (t *tunnel) run(ctx context.Context) {
 	go t.app.Serve()
 	defer t.app.Close()
 
-	if t.cfg.ConnectMode == config.ConnectOnApp {
-		t.runOnApp(ctx)
+	if t.cfg.ConnectMode == config.ConnectOnTCPConnect {
+		t.runOnTCPConnect(ctx)
 	} else {
-		t.runAlways(ctx)
+		t.runOnStart(ctx)
 	}
 
 	t.st.State = "stopped"
@@ -218,10 +218,10 @@ func (t *tunnel) connectAndServe(ctx context.Context) (bool, error) {
 	return true, err
 }
 
-// runAlways keeps the secure connection up for the daemon's lifetime,
+// runOnStart keeps the secure connection up for the daemon's lifetime,
 // reconnecting with backoff after any failure. Local app connects and
 // disconnects do not affect it.
-func (t *tunnel) runAlways(ctx context.Context) {
+func (t *tunnel) runOnStart(ctx context.Context) {
 	backoff := t.cfg.Retry
 	for ctx.Err() == nil {
 		connected, err := t.connectAndServe(ctx)
@@ -252,11 +252,11 @@ func (t *tunnel) runAlways(ctx context.Context) {
 	}
 }
 
-// runOnApp ties the secure connection to the local app: it waits for an app,
-// handshakes and serves while that app stays connected, releases the
+// runOnTCPConnect ties the secure connection to the local app: it waits for
+// an app, handshakes and serves while that app stays connected, releases the
 // connection (DI 0,0) when the app terminates, then waits for the next app.
 // Peer failures while the app is still connected are retried with backoff.
-func (t *tunnel) runOnApp(ctx context.Context) {
+func (t *tunnel) runOnTCPConnect(ctx context.Context) {
 	for ctx.Err() == nil {
 		t.st.State = "waiting"
 		t.st.LastError = ""

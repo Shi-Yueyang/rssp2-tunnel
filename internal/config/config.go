@@ -45,25 +45,25 @@ const (
 type ConnectMode int
 
 const (
-	// ConnectAlways connects at startup and keeps the secure connection up
+	// ConnectOnStart connects at startup and keeps the secure connection up
 	// across local app connects and disconnects. It is released with DI 0,0
 	// only when the daemon stops. This is the default.
-	ConnectAlways ConnectMode = iota
-	// ConnectOnApp ties the secure connection to the local app: the
+	ConnectOnStart ConnectMode = iota
+	// ConnectOnTCPConnect ties the secure connection to the local app: the
 	// handshake runs when an app connects, and DI 0,0 is sent when that app
 	// terminates. The tunnel then waits for the next app.
-	ConnectOnApp
+	ConnectOnTCPConnect
 )
 
 // ParseConnectMode parses the optional connect_mode value.
 func ParseConnectMode(s string) (ConnectMode, error) {
 	switch strings.TrimSpace(s) {
-	case "", "always":
-		return ConnectAlways, nil
-	case "app":
-		return ConnectOnApp, nil
+	case "", "on-start":
+		return ConnectOnStart, nil
+	case "on-tcp-connect":
+		return ConnectOnTCPConnect, nil
 	}
-	return 0, fmt.Errorf("connect_mode must be always or app, got %q", s)
+	return 0, fmt.Errorf("connect_mode must be on-start or on-tcp-connect, got %q", s)
 }
 
 // Config is one loaded configuration file.
@@ -232,7 +232,7 @@ func resolveTunnel(rt rawTunnel) (Tunnel, error) {
 		ApplicationType:  DefaultApplicationType,
 		ServiceClass:     DefaultServiceClass,
 		NRFlag:           DefaultNRFlag,
-		ConnectMode:      ConnectAlways,
+		ConnectMode:      ConnectOnStart,
 		Policy:           appnet.Replace,
 		QueueBytes:       DefaultQueueBytes,
 		Period:           DefaultPeriod,

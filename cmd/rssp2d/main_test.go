@@ -54,10 +54,10 @@ func TestRunRejectsMissingConfig(t *testing.T) {
 	}
 }
 
-// TestRunDaemonOnAppTracksLocalApp proves the app-driven lifecycle: the tunnel
-// waits without a peer connection until a local app connects, releases the
-// attempt when that app closes, and waits again.
-func TestRunDaemonOnAppTracksLocalApp(t *testing.T) {
+// TestRunDaemonOnTCPConnectTracksLocalApp proves the on-tcp-connect
+// lifecycle: the tunnel waits without a peer connection until a local app
+// connects, releases the attempt when that app closes, and waits again.
+func TestRunDaemonOnTCPConnectTracksLocalApp(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
 	body := `tunnels:
@@ -68,7 +68,7 @@ func TestRunDaemonOnAppTracksLocalApp(t *testing.T) {
     remote_id: "0x01040506"
     saf: 2
     key: "00112233445566778899aabbccddeeff"
-    connect_mode: app
+    connect_mode: on-tcp-connect
 `
 	if err := os.WriteFile(configPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)

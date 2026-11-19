@@ -79,7 +79,7 @@ with their defaults:
     period: 10ms                # scheduler tick
     max_dts_per_tick: 128       # send rate cap per tick
     connect_from: 10.1.2.10:4022  # pin the outbound source (default: OS chooses)
-    connect_mode: always        # always | app (default always)
+    connect_mode: on-start      # on-start | on-tcp-connect (default on-start)
     alepkt_version: 0           # ALE header version byte (default 0)
     application_type: 0x10      # ALE header application type (default 0x10)
     service_class: 3            # AU1 service class byte (default 3)
@@ -112,17 +112,17 @@ accepted as received.
 
 `connect_mode` decides when the RSSP-2 connection is established and released:
 
-- `always` (default) — connect at startup, keep the secure connection up across
+- `on-start` (default) — connect at startup, keep the secure connection up across
   local app connects and disconnects, and send DI only when the daemon stops.
-- `app` — the local app drives it: a local TCP app connection triggers the
+- `on-tcp-connect` — the local app drives it: a local TCP app connection triggers the
   handshake, and the app terminating (including a clean FIN) sends DI and
   releases the connection; the tunnel waits for the next app. Bytes the
   terminated app had not yet sent are discarded. Peer failures while the app
-  stays connected are retried with backoff, as in `always`.
+  stays connected are retried with backoff, as in `on-start`.
 
-Use `always` when the peer should see a persistent safety connection and the
+Use `on-start` when the peer should see a persistent safety connection and the
 local app may come and go, for example request/response clients that
-half-close. Use `app` when the safety connection must exist only for the
+half-close. Use `on-tcp-connect` when the safety connection must exist only for the
 lifetime of the local app.
 
 `connect_from` is one literal IPv4 address and port, written without quotes,
@@ -137,7 +137,7 @@ one local `IP:port` can carry several tunnels. The same source paired with the
 same peer is rejected at load (identical 4-tuples). A pinned session also
 closes abortively: after the DI is written and given a short flush window, the
 socket is reset instead of entering `TIME_WAIT`. That is what lets a restart,
-or an `app`-mode reconnect, use the same source port immediately — Windows
+or an `on-tcp-connect`-mode reconnect, use the same source port immediately — Windows
 refuses to connect a new socket to the same peer while the old 4-tuple is in
 `TIME_WAIT`, even with `SO_REUSEADDR`. The peer receives the DI and then a
 reset rather than an orderly FIN; bytes still in the kernel send buffer at that
@@ -157,7 +157,7 @@ Point the **local app** at the tunnel's `listen` address. The bytes come out
 at the far end at the **PII app**, behind the RSSP-2 **peer**.
 
 - All tunnels in the file run concurrently in this process.
-- With `connect_mode: app`, a tunnel reports `waiting` until a local app
+- With `connect_mode: on-tcp-connect`, a tunnel reports `waiting` until a local app
   connects and returns to `waiting` when it terminates.
 - Status is written next to the config as `rssp2d.status.json`, one entry per
   tunnel.

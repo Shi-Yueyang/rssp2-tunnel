@@ -21,8 +21,8 @@ tunnels:
     # connect_from: 10.1.2.10:4022  # outbound source IPv4:port (default: OS chooses)
     #                             # one port may be shared by tunnels to different peers;
     #                             # restarts and reconnects reuse it immediately (no TIME_WAIT)
-    # connect_mode: always        # always: connect at start, DI on quit (default)
-    #                             # app: handshake on local app connect, DI on app termination
+    # connect_mode: on-start      # on-start: connect at start, DI on quit (default)
+    #                             # on-tcp-connect: handshake on local app connect, DI on app termination
     # alepkt_version: 0           # ALE header version byte (default 0)
     # application_type: 0x10      # ALE application type byte (default 0x10)
     # service_class: 3            # AU1 service class byte (default 3)
