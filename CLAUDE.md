@@ -16,8 +16,9 @@ the **PII app** is the far-end application behind the peer; the **peer** is
 the far-side RSSP-2 endpoint — a real device, or the `scripts/peer` harness in
 tests, where its file/echo flags stand in for the PII app.
 
-The binary takes exactly one argument, a YAML config file:
-`rssp2d <config.yaml>`. There are no flags and no subcommands; one process
+The binary takes zero or one argument, a YAML config file:
+`rssp2d [config.yaml]`; with no argument it searches `config.yaml` in the
+working directory, then its parent. There are no flags and no subcommands; one process
 runs every tunnel in the file concurrently.
 
 `docs/design.md` describes intended behavior, `docs/implementation.md` is the gated
@@ -90,7 +91,8 @@ it is the oracle.
 
 ## Architecture
 
-- `cmd/rssp2d/` — `main.go` validates the single config-path argument and
+- `cmd/rssp2d/` — `main.go` resolves the config path (explicit argument, or
+  the `config.yaml` → `../config.yaml` search with none) and
   installs signal handling; `daemon.go` is the supervisor: it binds every
   tunnel's `local.listen` address first (fail fast), then runs one goroutine per
   tunnel (`connect` → handshake → session → retry with backoff), prefixing

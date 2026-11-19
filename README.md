@@ -184,6 +184,10 @@ the actual source of each established connection are published as
 build\rssp2d.exe config.yaml
 ```
 
+With no argument the daemon searches `config.yaml` in the working
+directory, then in its parent — from a build or scripts directory the
+repository-root config is picked up without a path.
+
 Point the **local app** at the tunnel's `local.listen` address. The bytes come out
 at the far end at the **PII app**, behind the RSSP-2 **peer**.
 

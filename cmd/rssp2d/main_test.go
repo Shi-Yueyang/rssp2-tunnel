@@ -39,11 +39,47 @@ func readStatus(t *testing.T, configPath, name string, want func(status.State) b
 }
 
 func TestRunRejectsWrongArgCount(t *testing.T) {
-	if rc := run(nil); rc != 2 {
-		t.Fatalf("no args: rc=%d, want 2", rc)
-	}
 	if rc := run([]string{"a", "b"}); rc != 2 {
 		t.Fatalf("two args: rc=%d, want 2", rc)
+	}
+}
+
+// TestFindDefaultConfig pins the no-argument search order: config.yaml in
+// the directory, then in its parent, then an error.
+func TestFindDefaultConfig(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "run")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := findDefaultConfig(dir); err == nil {
+		t.Fatal("found a config that does not exist")
+	}
+
+	write := func(p string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte("tunnels: []\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(parent, "config.yaml"))
+	got, err := findDefaultConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "..", "config.yaml"); got != want {
+		t.Fatalf("parent-only: got %q, want %q", got, want)
+	}
+
+	// The working directory wins over the parent.
+	write(filepath.Join(dir, "config.yaml"))
+	got, err = findDefaultConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "config.yaml"); got != want {
+		t.Fatalf("local first: got %q, want %q", got, want)
 	}
 }
 
