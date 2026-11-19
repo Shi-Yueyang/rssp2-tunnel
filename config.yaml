@@ -1,29 +1,53 @@
 tunnels:
   - name: ticket
-    listen: 127.0.0.1:9501        # local app connects here
-    peer: 10.1.2.3:4021           # RSSP-2 peer endpoint
-    local_id: 0x01010203         # high byte = CTCS-ID type, low 24 bits = ID
-    remote_id: 0x01040506
-    saf: 2                        # 1 = 3DES (24-byte key), 2 = SM4 (16-byte key)
-    key: 00112233445566778899aabbccddeeff
+    local:                          # local connection layer
+      type: tcp-server              # tcp-server (default) | udp
+      listen: 127.0.0.1:9501        # local app connects here
+    rssp2:                          # RSSP-2 layer
+      peer: 127.0.0.1:4021          # RSSP-2 peer endpoint (the test harness)
+      local_id: 0x00010203          # high byte = CTCS-ID type, low 24 bits = ID
+      remote_id: 0x00040506
+      saf: 2                        # 1 = 3DES (24-byte key), 2 = SM4 (16-byte key)
+      key: 00112233445566778899aabbccddeeff
 
-  - name: payment
-    listen: 127.0.0.1:9502
-    peer: 10.1.2.3:4021
-    local_id: 0x07010207
-    remote_id: 0x07040506
-    saf: 1
-    key: 00112233445566778899aabbccddeeff0011223344556677
-    # policy: replace             # second local app connection: replace | reject (default replace)
-    # queue_bytes: 4194304        # bounded send queue in bytes (default 4 MiB)
-    # period: 10ms                # scheduler tick (default 10ms)
-    # max_dts_per_tick: 128       # DTs emitted per tick (default 128)
-    # connect_from: 10.1.2.10:4022  # outbound source IPv4:port (default: OS chooses)
-    #                             # one port may be shared by tunnels to different peers;
-    #                             # restarts and reconnects reuse it immediately (no TIME_WAIT)
-    # connect_mode: on-start      # on-start: connect at start, DI on quit (default)
-    #                             # on-tcp-connect: handshake on local app connect, DI on app termination
-    # alepkt_version: 0           # ALE header version byte (default 0)
-    # application_type: 0x10      # ALE application type byte (default 0x10)
-    # service_class: 3            # AU1 service class byte (default 3)
-    # n_r_flag: 1                 # N/R header flag, 0 or 1 (default 1)
+
+  # - name: example
+  #   connect_mode: on-start        # on-start: connect at start, DI on quit (default)
+  #                                 # on-tcp-connect: handshake on local app connect, DI on app termination
+  #                                 # (on-tcp-connect needs local.type tcp-server)
+  #   local:
+  #     type: tcp-server
+  #     listen: 127.0.0.1:9502
+  #   rssp2:
+  #     peer: 127.0.0.1:4023
+  #     local_id: 0x00010208
+  #     remote_id: 0x00040507
+  #     saf: 1
+  #     key: 00112233445566778899aabbccddeeff0011223344556677
+  #     policy: replace               # second local app connection: replace | reject (default replace)
+  #     queue_bytes: 4194304          # bounded send queue in bytes (default 4 MiB)
+  #     period: 10ms                  # scheduler tick (default 10ms)
+  #     max_dts_per_tick: 128         # DTs emitted per tick (default 128)
+  #     connect_from: 10.1.2.10:4022  # outbound source IPv4:port (default: OS chooses)
+  #                                   # one port may be shared by tunnels to different peers;
+  #                                   # restarts and reconnects reuse it immediately (no TIME_WAIT)
+  #     alepkt_version: 0             # ALE header version byte (default 0)
+  #     application_type: 0x10        # ALE application type byte (default 0x10)
+  #     service_class: 3              # AU1 service class byte (default 3)
+  #     n_r_flag: 1                   # N/R header flag, 0 or 1 (default 1)
+
+  # a udp local tunnel: local.remote is required and is the only peer the
+  # tunnel exchanges datagrams with; bytes flow as a stream (datagram
+  # boundaries do not cross), a full queue evicts its oldest bytes, and
+  # only connect_mode on-start applies.
+  # - name: udp-example
+  #   local:
+  #     type: udp
+  #     listen: 127.0.0.1:9511      # the app sends datagrams here
+  #     remote: 127.0.0.1:24601      # the app's own address (IPv4:port)
+  #   rssp2:
+  #     peer: 127.0.0.1:4023
+  #     local_id: 0x00010208
+  #     remote_id: 0x00040507
+  #     saf: 1
+  #     key: 00112233445566778899aabbccddeeff0011223344556677

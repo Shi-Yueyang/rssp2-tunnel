@@ -5,9 +5,11 @@
 
 .DESCRIPTION
     Copies the config into the output directory, rewrites each tunnel's peer
-    endpoint to a loopback port, starts one ref_code harness (peer.exe) per
+    endpoint to a loopback port (and, for local.type udp tunnels, the
+    local.remote address too), starts one ref_code harness (peer.exe) per
     tunnel, runs rssp2d, sends a generated payload through each tunnel with
-    stream.exe, and compares SHA-256 hashes on the peer side.
+    stream.exe (TCP send or UDP datagrams, matching the tunnel's local
+    type), and compares SHA-256 hashes on the peer side.
 
     Requires build\rssp2d.exe, build\peer.exe and build\stream.exe; run
     scripts\build.bat first.
@@ -90,12 +92,26 @@ function Get-FreePort([int]$Start) {
     throw "no free TCP port near $Start"
 }
 
+function Get-FreeUdpPort([int]$Start) {
+    for ($p = $Start; $p -lt $Start + 200; $p++) {
+        try {
+            $u = New-Object Net.Sockets.UdpClient($p)
+            $u.Close()
+            return $p
+        } catch { }
+    }
+    throw "no free UDP port near $Start"
+}
+
 function Read-Status([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
     try { return (Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json) } catch { return $null }
 }
 
-$tunnels = Read-Tunnels $Config
+# @( … ) keeps the result a real array: a lone tunnel would otherwise
+# unroll into the bare dictionary and $tunnels[0] would index its first
+# value, not the first tunnel.
+$tunnels = @(Read-Tunnels $Config)
 if ($tunnels.Count -eq 0) {
     Write-Host "no tunnels found in $Config"
     exit 1
@@ -113,13 +129,20 @@ if (Test-Path -LiteralPath $OutDir) { Remove-Item -Recurse -Force -LiteralPath $
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 # Allocate one loopback peer port per tunnel and rewrite the copied config.
+# UDP tunnels get a fresh loopback app port as well; stream.exe binds it so
+# the tunnel recognises the sender as local.remote.
 $ports = @()
 $next = 24021
+$appNext = 24601
 foreach ($t in $tunnels) {
     $next = Get-FreePort $next
     $ports += $next
     $t.peer_port = $next
     $next++
+    if ($t.Contains('type') -and $t.type -eq 'udp') {
+        $t.remote_port = Get-FreeUdpPort $appNext
+        $appNext += 100
+    }
 }
 
 $lines = Get-Content -LiteralPath $Config
@@ -127,9 +150,14 @@ $rewritten = New-Object System.Collections.ArrayList
 $index = -1
 foreach ($line in $lines) {
     if ($line -match '^\s*-\s+name:') { $index++ }
-    if ($index -ge 0 -and $index -lt $ports.Count -and $line -match '^(\s*)peer:\s*') {
+    $t = $null
+    if ($index -ge 0 -and $index -lt $ports.Count) { $t = $tunnels[$index] }
+    if ($null -ne $t -and $line -match '^(\s*)peer:\s*') {
         $indent = $Matches[1]
         [void]$rewritten.Add("${indent}peer: 127.0.0.1:$($ports[$index])")
+    } elseif ($null -ne $t -and $t.Contains('remote_port') -and $line -match '^(\s*)remote:\s*') {
+        $indent = $Matches[1]
+        [void]$rewritten.Add("${indent}remote: 127.0.0.1:$($t.remote_port)")
     } else {
         [void]$rewritten.Add($line)
     }
@@ -200,8 +228,13 @@ try {
     if (-not $connected) { throw 'tunnels did not reach state "connected"' }
 
     foreach ($t in $tunnels) {
-        & $streamExe send --connect $t.listen --file $t.payload --timeout 30s | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "stream send failed through $($t.name) (exit $LASTEXITCODE)" }
+        if ($t.Contains('remote_port')) {
+            & $streamExe udpsend --listen "127.0.0.1:$($t.remote_port)" --connect $t.listen --file $t.payload --timeout 30s | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "stream udpsend failed through $($t.name) (exit $LASTEXITCODE)" }
+        } else {
+            & $streamExe send --connect $t.listen --file $t.payload --timeout 30s | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "stream send failed through $($t.name) (exit $LASTEXITCODE)" }
+        }
     }
 
     $deadline = (Get-Date).AddSeconds(30)

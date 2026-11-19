@@ -22,13 +22,47 @@ func writeConfig(t *testing.T, body string) string {
 const minimal = `
 tunnels:
   - name: ticket
-    listen: 127.0.0.1:9501
-    peer: 127.0.0.1:4021
-    local_id: "0x01010203"
-    remote_id: "0x01040506"
-    saf: 2
-    key: "00112233445566778899aabbccddeeff"
+    local:
+      listen: 127.0.0.1:9501
+    rssp2:
+      peer: 127.0.0.1:4021
+      local_id: "0x01010203"
+      remote_id: "0x01040506"
+      saf: 2
+      key: "00112233445566778899aabbccddeeff"
 `
+
+const udpMinimal = `
+tunnels:
+  - name: udp-tun
+    local:
+      type: udp
+      listen: 127.0.0.1:9501
+      remote: 127.0.0.1:5353
+    rssp2:
+      peer: 127.0.0.1:4021
+      local_id: "0x00010203"
+      remote_id: "0x00040506"
+      saf: 2
+      key: "00112233445566778899aabbccddeeff"
+`
+
+func TestLoadUDP(t *testing.T) {
+	cfg, err := Load(writeConfig(t, udpMinimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tun := cfg.Tunnels[0]
+	if tun.LocalType != LocalTypeUDP {
+		t.Fatalf("local.type = %q, want udp", tun.LocalType)
+	}
+	if tun.LocalRemote == nil || tun.LocalRemote.String() != "127.0.0.1:5353" {
+		t.Fatalf("local.remote = %v, want 127.0.0.1:5353", tun.LocalRemote)
+	}
+	if tun.ConnectMode != ConnectOnStart {
+		t.Fatalf("connect_mode = %v, want on-start", tun.ConnectMode)
+	}
+}
 
 func TestLoadDefaults(t *testing.T) {
 	cfg, err := Load(writeConfig(t, minimal))
@@ -41,6 +75,9 @@ func TestLoadDefaults(t *testing.T) {
 	tun := cfg.Tunnels[0]
 	if tun.Name != "ticket" || tun.Listen != "127.0.0.1:9501" || tun.Peer != "127.0.0.1:4021" {
 		t.Fatalf("unexpected tunnel: %+v", tun)
+	}
+	if tun.LocalType != LocalTypeTCPServer {
+		t.Fatalf("local.type = %q, want %q", tun.LocalType, LocalTypeTCPServer)
 	}
 	if tun.LocalID != 0x01010203 || tun.RemoteID != 0x01040506 {
 		t.Fatalf("IDs = %08x/%08x", tun.LocalID, tun.RemoteID)
@@ -72,25 +109,28 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadOverridesAndTwoTunnels(t *testing.T) {
 	body := strings.Replace(minimal, `"0x01040506"`, `"0x02040506"`, 1)
+	body = strings.Replace(body, "      listen:", "      type: tcp-server\n      listen:", 1)
 	body += `
-    policy: reject
-    queue_bytes: 8192
-    period: 20ms
-    max_dts_per_tick: 32
-    connect_from: 127.0.0.1:5022
-    alepkt_version: 7
-    application_type: 0x55
-    service_class: 2
-    n_r_flag: 0
+      policy: reject
+      queue_bytes: 8192
+      period: 20ms
+      max_dts_per_tick: 32
+      connect_from: 127.0.0.1:5022
+      alepkt_version: 7
+      application_type: 0x55
+      service_class: 2
+      n_r_flag: 0
     connect_mode: on-tcp-connect
 
   - name: payment
-    listen: 127.0.0.1:9502
-    peer: 127.0.0.1:4022
-    local_id: "0x00010207"
-    remote_id: "0x00040507"
-    saf: 1
-    key: "00112233445566778899aabbccddeeff0011223344556677"
+    local:
+      listen: 127.0.0.1:9502
+    rssp2:
+      peer: 127.0.0.1:4022
+      local_id: "0x00010207"
+      remote_id: "0x00040507"
+      saf: 1
+      key: "00112233445566778899aabbccddeeff0011223344556677"
 `
 	cfg, err := Load(writeConfig(t, body))
 	if err != nil {
@@ -100,6 +140,9 @@ func TestLoadOverridesAndTwoTunnels(t *testing.T) {
 		t.Fatalf("tunnels = %d, want 2", len(cfg.Tunnels))
 	}
 	a, b := cfg.Tunnels[0], cfg.Tunnels[1]
+	if a.LocalType != LocalTypeTCPServer {
+		t.Fatalf("local.type = %q, want %q", a.LocalType, LocalTypeTCPServer)
+	}
 	if a.Policy != appnet.Reject || a.QueueBytes != 8192 || a.Period != 20*time.Millisecond || a.MaxDTsPerTick != 32 {
 		t.Fatalf("overrides not applied: %+v", a)
 	}
@@ -163,15 +206,17 @@ func TestLoadHighIDTypes(t *testing.T) {
 // 4-tuples, and the engine dials pinned sources with SO_REUSEADDR.
 func TestLoadSharedConnectFromDifferentPeers(t *testing.T) {
 	body := minimal + `
-    connect_from: 127.0.0.1:5100
+      connect_from: 127.0.0.1:5100
   - name: second
-    listen: 127.0.0.1:9502
-    peer: 127.0.0.1:4022
-    local_id: 0x00010204
-    remote_id: 0x00040506
-    saf: 2
-    key: 00112233445566778899aabbccddeeff
-    connect_from: 127.0.0.1:5100
+    local:
+      listen: 127.0.0.1:9502
+    rssp2:
+      peer: 127.0.0.1:4022
+      local_id: 0x00010204
+      remote_id: 0x00040506
+      saf: 2
+      key: 00112233445566778899aabbccddeeff
+      connect_from: 127.0.0.1:5100
 `
 	cfg, err := Load(writeConfig(t, body))
 	if err != nil {
@@ -220,54 +265,70 @@ func TestLoadErrors(t *testing.T) {
 		{"empty file", "", "empty"},
 		{"no tunnels", "tunnels: []\n", "must not be empty"},
 		{"unknown key", minimal + "    extra: 1\n", "field extra not found"},
+		{"unknown key in local", strings.Replace(minimal, "      listen:", "      extra: 1\n      listen:", 1), "field extra not found"},
+		{"unknown key in rssp2", minimal + "      extra: 1\n", "field extra not found"},
 		{"duplicate name", minimal + `
   - name: ticket
-    listen: 127.0.0.1:9502
-    peer: 127.0.0.1:4021
-    local_id: "0x01010203"
-    remote_id: "0x01040506"
-    saf: 2
-    key: "00112233445566778899aabbccddeeff"
+    local:
+      listen: 127.0.0.1:9502
+    rssp2:
+      peer: 127.0.0.1:4021
+      local_id: "0x01010203"
+      remote_id: "0x01040506"
+      saf: 2
+      key: "00112233445566778899aabbccddeeff"
 `, "duplicate tunnel name"},
 		{"duplicate listen", minimal + `
   - name: second
-    listen: 127.0.0.1:9501
-    peer: 127.0.0.1:4021
-    local_id: "0x00010204"
-    remote_id: "0x00040506"
-    saf: 2
-    key: "00112233445566778899aabbccddeeff"
-`, "duplicate listen"},
+    local:
+      listen: 127.0.0.1:9501
+    rssp2:
+      peer: 127.0.0.1:4022
+      local_id: "0x00010204"
+      remote_id: "0x00040506"
+      saf: 2
+      key: "00112233445566778899aabbccddeeff"
+`, "duplicate local.listen"},
 		{"missing name", strings.Replace(minimal, "name: ticket", "name: \"\"", 1), "name is required"},
+		{"missing listen", strings.Replace(minimal, "      listen: 127.0.0.1:9501\n", "", 1), "local.listen is required"},
+		{"bad local.type", strings.Replace(minimal, "      listen:", "      type: udp-server\n      listen:", 1), "local.type must be tcp-server or udp"},
+		{"udp without remote", strings.Replace(udpMinimal, "      remote: 127.0.0.1:5353\n", "", 1), "local.remote is required"},
+		{"remote on tcp tunnel", strings.Replace(minimal, "      listen:", "      remote: 127.0.0.1:5353\n      listen:", 1), "local.remote is only valid"},
+		{"udp with on-tcp-connect", strings.Replace(udpMinimal, "  - name: udp-tun\n", "  - name: udp-tun\n    connect_mode: on-tcp-connect\n", 1), "connect_mode on-tcp-connect requires local.type tcp-server"},
+		{"bad local.remote", strings.Replace(udpMinimal, "127.0.0.1:5353", "localhost:5353", 1), "local.remote"},
+		{"local.remote port zero", strings.Replace(udpMinimal, "127.0.0.1:5353", "127.0.0.1:0", 1), "1..65535"},
+		{"udp listen port zero", strings.Replace(udpMinimal, "      listen: 127.0.0.1:9501", "      listen: 127.0.0.1:0", 1), "port must not be 0"},
 		{"bad saf", strings.Replace(minimal, "saf: 2", "saf: 3", 1), "saf must be"},
-		{"alepkt_version too wide", minimal + "    alepkt_version: 256\n", "0..255"},
-		{"application_type negative", minimal + "    application_type: -1\n", "0..255"},
-		{"service_class too wide", minimal + "    service_class: 256\n", "0..255"},
-		{"n_r_flag out of range", minimal + "    n_r_flag: 2\n", "0 or 1"},
+		{"alepkt_version too wide", minimal + "      alepkt_version: 256\n", "0..255"},
+		{"application_type negative", minimal + "      application_type: -1\n", "0..255"},
+		{"service_class too wide", minimal + "      service_class: 256\n", "0..255"},
+		{"n_r_flag out of range", minimal + "      n_r_flag: 2\n", "0 or 1"},
 		{"bad connect_mode", minimal + "    connect_mode: never\n", "on-start or on-tcp-connect"},
 		{"bad key", strings.Replace(minimal, "00112233445566778899aabbccddeeff", "0011", 1), "16 bytes"},
 		{"reserved id type", strings.Replace(minimal, `"0x01040506"`, `"0x03040506"`, 1), "reserved"},
 		{"id over 32 bits", strings.Replace(minimal, `"0x01010203"`, `"0x101020304"`, 1), "invalid ID"},
-		{"bad peer", strings.Replace(minimal, "127.0.0.1:4021", "127.0.0.1", 1), "peer"},
-		{"zero period", minimal + "    period: 0ms\n", "greater than zero"},
-		{"bad policy", minimal + "    policy: maybe\n", "replace or reject"},
-		{"small queue", minimal + "    queue_bytes: 10\n", "at least"},
-		{"connect_from port zero", minimal + "    connect_from: 127.0.0.1:0\n", "1..65535"},
-		{"connect_from wildcard", minimal + "    connect_from: 0.0.0.0:4022\n", "0.0.0.0"},
-		{"connect_from hostname", minimal + "    connect_from: localhost:4022\n", "IPv4:port"},
-		{"connect_from ipv6", minimal + "    connect_from: \"[::1]:4022\"\n", "IPv4"},
-		{"connect_from no port", minimal + "    connect_from: 127.0.0.1\n", "IPv4:port"},
-		{"connect_from ipv6 peer", strings.Replace(minimal, "127.0.0.1:4021", `"[::1]:4021"`, 1) + "    connect_from: 127.0.0.1:4022\n", "IPv6"},
-		{"duplicate connect_from and peer", strings.Replace(minimal, "    saf: 2\n", "    saf: 2\n    connect_from: 127.0.0.1:5100\n", 1) + `
+		{"bad peer", strings.Replace(minimal, "127.0.0.1:4021", "127.0.0.1", 1), "rssp2.peer"},
+		{"zero period", minimal + "      period: 0ms\n", "greater than zero"},
+		{"bad policy", minimal + "      policy: maybe\n", "replace or reject"},
+		{"small queue", minimal + "      queue_bytes: 10\n", "at least"},
+		{"connect_from port zero", minimal + "      connect_from: 127.0.0.1:0\n", "1..65535"},
+		{"connect_from wildcard", minimal + "      connect_from: 0.0.0.0:4022\n", "0.0.0.0"},
+		{"connect_from hostname", minimal + "      connect_from: localhost:4022\n", "IPv4:port"},
+		{"connect_from ipv6", minimal + "      connect_from: \"[::1]:4022\"\n", "IPv4"},
+		{"connect_from no port", minimal + "      connect_from: 127.0.0.1\n", "IPv4:port"},
+		{"connect_from ipv6 peer", strings.Replace(minimal, "127.0.0.1:4021", `"[::1]:4021"`, 1) + "      connect_from: 127.0.0.1:4022\n", "IPv6"},
+		{"duplicate connect_from and peer", strings.Replace(minimal, "      saf: 2\n", "      saf: 2\n      connect_from: 127.0.0.1:5100\n", 1) + `
   - name: second
-    listen: 127.0.0.1:9502
-    peer: 127.0.0.1:4021
-    local_id: 0x00010204
-    remote_id: 0x00040506
-    saf: 2
-    key: 00112233445566778899aabbccddeeff
-    connect_from: 127.0.0.1:5100
-`, "duplicate connect_from"},
+    local:
+      listen: 127.0.0.1:9502
+    rssp2:
+      peer: 127.0.0.1:4021
+      local_id: 0x00010204
+      remote_id: 0x00040506
+      saf: 2
+      key: 00112233445566778899aabbccddeeff
+      connect_from: 127.0.0.1:5100
+`, "duplicate rssp2.connect_from"},
 		{"two documents", minimal + "---\n" + minimal, "only one YAML document"},
 	}
 	for _, tc := range cases {

@@ -20,18 +20,21 @@ type Document struct {
 
 // State is one tunnel's entry.
 type State struct {
-	State       string `json:"state"` // starting | waiting | connecting | connected | retrying | stopped
-	Listen      string `json:"listen"`
-	Peer        string `json:"peer"`
-	LocalID     string `json:"local_id"`               // 8 hex digits: type<<24 | id
-	RemoteID    string `json:"remote_id"`              // 8 hex digits: type<<24 | id
-	ConnectFrom string `json:"connect_from,omitempty"` // configured outbound source
-	LocalAddr   string `json:"local_addr,omitempty"`   // actual source of the established connection
-	SAF         int    `json:"saf"`
-	HandshakeMS int64  `json:"handshake_ms,omitempty"`
-	Reconnects  int    `json:"reconnects"`
-	QueueBytes  int64  `json:"queue_bytes,omitempty"`
-	LastError   string `json:"last_error,omitempty"`
+	State        string `json:"state"` // starting | waiting | connecting | connected | retrying | stopped
+	LocalType    string `json:"local_type,omitempty"`
+	Listen       string `json:"listen"`
+	Remote       string `json:"remote,omitempty"` // local.remote of a udp tunnel
+	Peer         string `json:"peer"`
+	LocalID      string `json:"local_id"`               // 8 hex digits: type<<24 | id
+	RemoteID     string `json:"remote_id"`              // 8 hex digits: type<<24 | id
+	ConnectFrom  string `json:"connect_from,omitempty"` // configured outbound source
+	LocalAddr    string `json:"local_addr,omitempty"`   // actual source of the established connection
+	SAF          int    `json:"saf"`
+	HandshakeMS  int64  `json:"handshake_ms,omitempty"`
+	Reconnects   int    `json:"reconnects"`
+	QueueBytes   int64  `json:"queue_bytes,omitempty"`
+	DroppedBytes int64  `json:"dropped_bytes,omitempty"` // udp: ignored, evicted or undeliverable bytes
+	LastError    string `json:"last_error,omitempty"`
 }
 
 // Store serialises updates from every tunnel into one atomic file rewrite.

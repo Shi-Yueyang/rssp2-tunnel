@@ -24,22 +24,26 @@ function Write-TunnelConfig {
         [string]$Period = '10ms',
         [int]$MaxDts = 128
     )
-    $extra = ''
-    if ($ConnectFrom) { $extra += "    connect_from: $ConnectFrom`n" }
-    if ($ConnectMode) { $extra += "    connect_mode: $ConnectMode`n" }
+    $connectModeLine = ''
+    if ($ConnectMode) { $connectModeLine = "    connect_mode: $ConnectMode`n" }
+    $connectFromLine = ''
+    if ($ConnectFrom) { $connectFromLine = "      connect_from: $ConnectFrom`n" }
     $localFull = Merge-Id $LocalIdType $LocalId
     $remoteFull = Merge-Id $RemoteIdType $RemoteId
     $yaml = @"
 tunnels:
   - name: $Name
-    listen: $Listen
-    peer: $Peer
-$extra    local_id: $localFull
-    remote_id: $remoteFull
-    saf: $Saf
-    key: $Key
-    period: $Period
-    max_dts_per_tick: $MaxDts
+$connectModeLine    local:
+      type: tcp-server
+      listen: $Listen
+    rssp2:
+      peer: $Peer
+$connectFromLine      local_id: $localFull
+      remote_id: $remoteFull
+      saf: $Saf
+      key: $Key
+      period: $Period
+      max_dts_per_tick: $MaxDts
 "@
     $dir = Split-Path -Parent $Path
     if ($dir -and -not (Test-Path $dir)) {

@@ -14,6 +14,13 @@
 //	stream receive --listen 127.0.0.1:9501 --out recv.bin [--expect-sha HEX]
 //	stream echo    --listen 127.0.0.1:9501
 //	stream echo    --connect 127.0.0.1:9501 --file payload.bin
+//	stream udpsend     --listen 127.0.0.1:5353 --connect 127.0.0.1:9501 --file payload.bin [--dgram 1200] [--gap 1ms]
+//	stream udpreceive  --listen 127.0.0.1:5353 --out recv.bin --expect-size 70000
+//
+// The udp modes act as the local app of a local.type udp tunnel: --listen
+// is the app's bound address (the tunnel's local.remote), --connect its
+// tunnel endpoint. Datagram boundaries do not cross the tunnel, so the
+// hashes compare over the reassembled byte stream.
 //
 // A send reports the SHA-256 of what it wrote; a receive reports the SHA-256
 // of what it read, so the two can be compared directly. gen writes the same
@@ -38,7 +45,7 @@ import (
 func main() {
 	args := os.Args[1:]
 	if len(args) < 1 || len(args[0]) == 0 || args[0][0] == '-' {
-		log.Fatalf("usage: stream gen|send|receive|echo [flags]")
+		log.Fatalf("usage: stream gen|send|receive|echo|udpsend|udpreceive [flags]")
 	}
 	mode := args[0]
 
@@ -55,8 +62,15 @@ func main() {
 		expectN  = flag.Int("expect-size", 0, "stop after this many bytes (receive mode)")
 		timeout  = flag.Duration("timeout", 120*time.Second, "overall timeout")
 		progress = flag.Bool("progress", false, "print progress once per second")
+		dgram    = flag.Int("dgram", 1200, "datagram payload size in bytes (udpsend)")
+		gap      = flag.Duration("gap", time.Millisecond, "pause between datagrams (udpsend)")
 	)
 	flag.CommandLine.Parse(args[1:])
+
+	if mode == "udpsend" || mode == "udpreceive" {
+		runUDP(mode, *listen, *connect, *file, *records, *recSize, *pattern, *dgram, *gap, *out, *expect, *expectN, *timeout)
+		return
+	}
 
 	if mode == "gen" {
 		payload, err := buildPayload(*file, *records, *recSize, *pattern)
@@ -263,6 +277,84 @@ func receive(conn net.Conn, out string, progress bool, limit int) (int, string, 
 		}
 	}
 	return total, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// runUDP implements the udpsend and udpreceive modes: one bound socket
+// standing in for the local app of a udp tunnel.
+func runUDP(mode, listen, connect, file string, records, recSize, pattern, dgram int, gap time.Duration, out, expect string, expectN int, timeout time.Duration) {
+	if listen == "" {
+		log.Fatalf("%s needs --listen (the app address)", mode)
+	}
+	ua, err := net.ResolveUDPAddr("udp", listen)
+	if err != nil {
+		log.Fatalf("resolve %s: %v", listen, err)
+	}
+	pc, err := net.ListenUDP("udp", ua)
+	if err != nil {
+		log.Fatalf("bind %s: %v", listen, err)
+	}
+	defer pc.Close()
+	_ = pc.SetDeadline(time.Now().Add(timeout))
+
+	if mode == "udpsend" {
+		if connect == "" {
+			log.Fatalf("udpsend needs --connect (the tunnel's listen address)")
+		}
+		dst, err := net.ResolveUDPAddr("udp", connect)
+		if err != nil {
+			log.Fatalf("resolve %s: %v", connect, err)
+		}
+		payload, err := buildPayload(file, records, recSize, pattern)
+		if err != nil {
+			log.Fatalf("payload: %v", err)
+		}
+		h := sha256.New()
+		for off := 0; off < len(payload); off += dgram {
+			end := off + dgram
+			if end > len(payload) {
+				end = len(payload)
+			}
+			if _, err := pc.WriteToUDP(payload[off:end], dst); err != nil {
+				log.Fatalf("sendto: %v", err)
+			}
+			h.Write(payload[off:end])
+			if end < len(payload) && gap > 0 {
+				time.Sleep(gap)
+			}
+		}
+		fmt.Printf("udpsent %d bytes sha256=%s\n", len(payload), hex.EncodeToString(h.Sum(nil)))
+		return
+	}
+
+	// udpreceive
+	var sink io.Writer = io.Discard
+	if out != "" {
+		f, err := os.Create(out)
+		if err != nil {
+			log.Fatalf("create %s: %v", out, err)
+		}
+		defer f.Close()
+		sink = f
+	}
+	h := sha256.New()
+	buf := make([]byte, 65536)
+	total := 0
+	for expectN <= 0 || total < expectN {
+		n, _, err := pc.ReadFromUDP(buf)
+		if err != nil {
+			log.Fatalf("udpreceive after %d bytes: %v", total, err)
+		}
+		h.Write(buf[:n])
+		if _, err := sink.Write(buf[:n]); err != nil {
+			log.Fatalf("write: %v", err)
+		}
+		total += n
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	fmt.Printf("udpreceived %d bytes sha256=%s\n", total, sum)
+	if expect != "" && expect != sum {
+		log.Fatalf("sha256 mismatch: want %s got %s", expect, sum)
+	}
 }
 
 func closeWrite(conn net.Conn) {

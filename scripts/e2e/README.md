@@ -42,7 +42,13 @@ stream send    --listen 127.0.0.1:9501 --pattern 1048576 --rate 262144
 stream send    --connect 127.0.0.1:9501 --file payload.bin
 stream receive --listen 127.0.0.1:9501 --out recv.bin [--expect-sha HEX]
 stream echo    --listen 127.0.0.1:9501
+stream udpsend     --listen 127.0.0.1:5353 --connect 127.0.0.1:9501 --file payload.bin [--dgram 1200] [--gap 1ms]
+stream udpreceive  --listen 127.0.0.1:5353 --out recv.bin --expect-size 70000
 ```
+
+The `udp*` modes stand in for the local app of a `local.type: udp` tunnel:
+`--listen` is the app's bound address (the tunnel's `local.remote`), and
+`udpsend --connect` targets the tunnel's `local.listen`.
 
 `send` prints the SHA-256 of the bytes it wrote; `receive` prints the SHA-256
 of the bytes it read, so the two lines can be compared directly. `--records`
@@ -59,12 +65,14 @@ were removed on 2026-11-18; the binary now takes one config file and writes
 # check.yaml
 tunnels:
   - name: check
-    listen: 127.0.0.1:9501
-    peer: 127.0.0.1:4021
-    local_id: 0x00010203     # type<<24 | id
-    remote_id: 0x00040506
-    saf: 2
-    key: 00112233445566778899aabbccddeeff
+    local:
+      listen: 127.0.0.1:9501
+    rssp2:
+      peer: 127.0.0.1:4021
+      local_id: 0x00010203     # type<<24 | id
+      remote_id: 0x00040506
+      saf: 2
+      key: 00112233445566778899aabbccddeeff
 ```
 
 ```sh

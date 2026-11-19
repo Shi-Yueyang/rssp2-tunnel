@@ -371,14 +371,17 @@ func (s *Session) ReadPacket(deadline time.Time) (*codec.ALEPKT, error) {
 func (s *Session) Close() error { return s.Conn.Close() }
 
 // DisconnectAndClose sends a DI, lets it reach the wire and closes the socket.
-// On a pinned source the close is abortive: the local 4-tuple does not enter
+// It returns the DI write error, if any: nil means the DI was sent. On a
+// pinned source the close is abortive: the local 4-tuple does not enter
 // TIME_WAIT, so a restart or reconnect from the same connect_from port works
 // immediately.
-func (s *Session) DisconnectAndClose(reason, subReason uint8) {
-	if err := s.Disconnect(reason, subReason); err == nil && s.abortive {
+func (s *Session) DisconnectAndClose(reason, subReason uint8) error {
+	err := s.Disconnect(reason, subReason)
+	if err == nil && s.abortive {
 		time.Sleep(diFlushDelay)
 	}
 	s.Close()
+	return err
 }
 
 func handleDI(pkt *codec.ALEPKT) error {

@@ -27,8 +27,18 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: rssp2d <config.yaml>")
 		return 2
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	go func() {
+		sig := <-sigs
+		fmt.Fprintf(os.Stderr, "rssp2d: received termination signal (%v)\n", sig)
+		// Restore the default disposition so a second Ctrl+C forces exit.
+		signal.Stop(sigs)
+		cancel()
+	}()
 	return runConfig(ctx, args[0])
 }
 

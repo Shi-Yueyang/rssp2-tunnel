@@ -1,6 +1,7 @@
 // Package appnet owns the local application side of a tunnel: the TCP
-// listener, the acceptance policy for a second app connection, the bounded
-// send queue and delivery to the app socket. It has no knowledge of RSSP-2.
+// listener or UDP socket, the acceptance policy for a second app
+// connection, the bounded send queue and delivery to the application. It
+// has no knowledge of RSSP-2.
 package appnet
 
 import (
@@ -58,6 +59,29 @@ func (q *Queue) Push(b []byte, done <-chan struct{}) bool {
 		return true
 	case <-done:
 		return false
+	}
+}
+
+// PushDropOldest enqueues a copy of b, evicting queued chunks from the head
+// until there is room. It returns the number of evicted bytes (0 when the
+// queue had space) and never blocks. Transports without backpressure (UDP)
+// use it: the application's stream cannot be paused, so freshness wins over
+// completeness and the tunnel keeps a visible count of what was lost.
+func (q *Queue) PushDropOldest(b []byte) int64 {
+	chunk := append([]byte(nil), b...)
+	var dropped int64
+	for {
+		select {
+		case q.ch <- chunk:
+			q.depth.Add(int64(len(chunk)))
+			return dropped
+		default:
+		}
+		old, ok := q.TryPop()
+		if !ok {
+			continue // a concurrent reader freed space; retry the push
+		}
+		dropped += int64(len(old))
 	}
 }
 

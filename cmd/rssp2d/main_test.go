@@ -62,13 +62,16 @@ func TestRunDaemonOnTCPConnectTracksLocalApp(t *testing.T) {
 	configPath := filepath.Join(dir, "config.yaml")
 	body := `tunnels:
   - name: test
-    listen: 127.0.0.1:0
-    peer: 127.0.0.1:1
-    local_id: "0x01010203"
-    remote_id: "0x01040506"
-    saf: 2
-    key: "00112233445566778899aabbccddeeff"
     connect_mode: on-tcp-connect
+    local:
+      type: tcp-server
+      listen: 127.0.0.1:0
+    rssp2:
+      peer: 127.0.0.1:1
+      local_id: "0x01010203"
+      remote_id: "0x01040506"
+      saf: 2
+      key: "00112233445566778899aabbccddeeff"
 `
 	if err := os.WriteFile(configPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -119,12 +122,14 @@ func TestRunDaemonStopsOnCancel(t *testing.T) {
 	configPath := filepath.Join(dir, "config.yaml")
 	body := `tunnels:
   - name: test
-    listen: 127.0.0.1:0
-    peer: 127.0.0.1:1
-    local_id: "0x01010203"
-    remote_id: "0x01040506"
-    saf: 2
-    key: "00112233445566778899aabbccddeeff"
+    local:
+      listen: 127.0.0.1:0
+    rssp2:
+      peer: 127.0.0.1:1
+      local_id: "0x01010203"
+      remote_id: "0x01040506"
+      saf: 2
+      key: "00112233445566778899aabbccddeeff"
 `
 	if err := os.WriteFile(configPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)

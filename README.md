@@ -57,37 +57,68 @@ cd ..\stream; go build -o ..\..\..\build\stream.exe .
 
 Edit `config.yaml` in the project root:
 
+Each tunnel nests its keys in layers: identity and lifecycle at the top, the
+local connection under `local:`, and everything RSSP-2 under `rssp2:`.
+
 ```yaml
 tunnels:
   - name: ticket
-    listen: 127.0.0.1:9501        # local app connects here
-    peer: 10.1.2.3:4021           # RSSP-2 peer endpoint
-    local_id: 0x01010203          # type<<24 | id (type 1, id 0x010203)
-    remote_id: 0x01040506         # type<<24 | id (type 1, id 0x040506)
-    saf: 2                        # 1 = 3DES, 2 = SM4
-    key: 00112233445566778899aabbccddeeff
+    local:
+      type: tcp-server              # tcp-server (default) | udp
+      listen: 127.0.0.1:9501        # local app connects here
+    rssp2:
+      peer: 10.1.2.3:4021           # RSSP-2 peer endpoint
+      local_id: 0x01010203          # type<<24 | id (type 1, id 0x010203)
+      remote_id: 0x01040506         # type<<24 | id (type 1, id 0x040506)
+      saf: 2                        # 1 = 3DES, 2 = SM4
+      key: 00112233445566778899aabbccddeeff
 ```
 
-Per tunnel, `name`, `listen`, `peer`, `local_id`, `remote_id`, `saf` and
-`key` are required. Each ID is one 4-byte value: the high byte is the CTCS-ID
+Per tunnel, `name`, `local.listen`, `rssp2.peer`, `rssp2.local_id`,
+`rssp2.remote_id`, `rssp2.saf` and `rssp2.key` are required. Each ID is one
+4-byte value: the high byte is the CTCS-ID
 type (0–255, with 3 reserved) and the low 24 bits are the ID. Optional keys
 with their defaults:
 
 ```yaml
-    policy: replace             # replace | reject
-    queue_bytes: 4194304        # bounded send queue
-    period: 10ms                # scheduler tick
-    max_dts_per_tick: 128       # send rate cap per tick
-    connect_from: 10.1.2.10:4022  # pin the outbound source (default: OS chooses)
     connect_mode: on-start      # on-start | on-tcp-connect (default on-start)
-    alepkt_version: 0           # ALE header version byte (default 0)
-    application_type: 0x10      # ALE header application type (default 0x10)
-    service_class: 3            # AU1 service class byte (default 3)
-    n_r_flag: 1                 # N/R header flag, 0 or 1 (default 1)
+    local:
+      type: tcp-server          # tcp-server (default) | udp
+      remote: 10.1.2.30:5353    # udp only: the one app address, required
+    rssp2:
+      policy: replace             # replace | reject
+      queue_bytes: 4194304        # bounded send queue
+      period: 10ms                # scheduler tick
+      max_dts_per_tick: 128       # send rate cap per tick
+      connect_from: 10.1.2.10:4022  # pin the outbound source (default: OS chooses)
+      alepkt_version: 0           # ALE header version byte (default 0)
+      application_type: 0x10      # ALE header application type (default 0x10)
+      service_class: 3            # AU1 service class byte (default 3)
+      n_r_flag: 1                 # N/R header flag, 0 or 1 (default 1)
 ```
 
-Unknown keys are rejected at startup. Names and listen addresses must be
-unique. Keys are hex: 16 bytes for SM4, 24 bytes for 3DES. Set both ends to
+Unknown keys are rejected at startup, at any layer. Names and listen addresses
+must be unique.
+
+`local.type` selects the transport the application speaks:
+
+- `tcp-server` (default) — the listener described everywhere above: one
+  active app connection, bounded queue with backpressure, `replace`/`reject`
+  policy, `on-tcp-connect` lifecycle.
+- `udp` — one bound socket on `local.listen` that exchanges datagrams only
+  with the configured `local.remote` address: received datagrams from any other
+  source are counted and ignored, and everything the peer sends goes to that
+  one address. Bytes flow as a stream — datagram boundaries do not survive
+  the tunnel. UDP cannot backpressure, so when the send queue is full the
+  oldest queued bytes are evicted to make room; the lost total appears as
+  `dropped_bytes` in the status document and in a throttled log line. There
+  is no connect or close event, so only `connect_mode: on-start` is accepted,
+  and `policy` does not apply. `local.remote` must be a literal IPv4:port, and
+  `local.listen` must name a concrete port (the app has to know where to
+  send).
+
+`stream.exe`'s `udpsend` / `udpreceive` modes stand in for a UDP local app in
+tests (`scripts\test-local.ps1` uses them automatically for udp tunnels). Keys are hex: 16 bytes for SM4, 24 bytes for 3DES. Set both ends to
 matching CTCS-ID types; 0 is the standard value. Type 3 is reserved as invalid
 by the reference stack. The configured value is the full 4-byte ALE CTCS-ID
 field (`type<<24|id`). The SAPDU ETY field and the AU2 MAC input have room for
@@ -153,7 +184,7 @@ the actual source of each established connection are published as
 build\rssp2d.exe config.yaml
 ```
 
-Point the **local app** at the tunnel's `listen` address. The bytes come out
+Point the **local app** at the tunnel's `local.listen` address. The bytes come out
 at the far end at the **PII app**, behind the RSSP-2 **peer**.
 
 - All tunnels in the file run concurrently in this process.

@@ -11,7 +11,7 @@ AU1→AU2→AU3→AR handshake and both application data paths, for SM4 and 3DES
 Step 6 (stream-mapping edge cases) is next.
 
 Terminology (defined in `docs/design.md` §1): the **local app** is the
-plain-TCP application connected to a tunnel's configured `listen` address;
+plain-TCP application connected to a tunnel's configured `local.listen` address;
 the **PII app** is the far-end application behind the peer; the **peer** is
 the far-side RSSP-2 endpoint — a real device, or the `scripts/peer` harness in
 tests, where its file/echo flags stand in for the PII app.
@@ -80,8 +80,9 @@ gofmt -l cmd internal
 ```
 
 Unit tests: `internal/mac` pins KS/MAC to the golden captures;
-`internal/config`, `internal/status` and `cmd/rssp2d` cover config
-validation, the status store, shutdown and both connect-mode lifecycles;
+`internal/config`, `internal/status`, `internal/appnet` and `cmd/rssp2d`
+cover config validation (including the udp local type), the status store,
+`Queue.PushDropOldest`, shutdown and both connect-mode lifecycles;
 `internal/engine` covers dialing two peers from one pinned source port, the
 pinned-source restart across TIME_WAIT, and the AU2 mismatch classification.
 Everything else is verified end-to-end by the harness. Do not modify `ref_code/`;
@@ -91,7 +92,7 @@ it is the oracle.
 
 - `cmd/rssp2d/` — `main.go` validates the single config-path argument and
   installs signal handling; `daemon.go` is the supervisor: it binds every
-  tunnel's `listen` address first (fail fast), then runs one goroutine per
+  tunnel's `local.listen` address first (fail fast), then runs one goroutine per
   tunnel (`connect` → handshake → session → retry with backoff), prefixing
   logs with `[name]`. `connect_mode: on-start` (default) keeps the secure
   connection up for the daemon's lifetime and sends DI 0,0 only on shutdown;
@@ -100,15 +101,23 @@ it is the oracle.
   discards that app's unsent queue, and waits for the next app (status
   `waiting`). Cancelling the context closes listeners, dials and sessions and
   writes `stopped`.
-- `internal/config/` — strict YAML loader (`KnownFields(true)`, one document):
-  required `name`, `listen`, `peer`, `local_id`, `remote_id`, `saf`, `key`.
+- `internal/config/` — strict YAML loader (`KnownFields(true)`, one document),
+  layered per tunnel: top `name` + `connect_mode`; `local:` (`type`,
+  `listen`, `remote`) for the local connection; `rssp2:` for everything else.
+  required `name`, `local.listen`, `rssp2.peer`, `rssp2.local_id`,
+  `rssp2.remote_id`, `rssp2.saf`, `rssp2.key`.
   Each ID is the full 4-byte ALE CTCS-ID field (`type<<24 | id`); the loader
   accepts any type byte except the reserved 3 and the daemon splits it into
-  the engine's 24-bit ID and type. Optional `policy`, `queue_bytes`, `period`,
-  `max_dts_per_tick`, `connect_from`, `connect_mode`, `alepkt_version`,
-  `application_type`, `service_class`, `n_r_flag`. Defaults replace / 4 MiB /
+  the engine's 24-bit ID and type. `local.type` is `tcp-server` (default) or
+  `udp`; a udp tunnel requires `local.remote` (literal IPv4:port, the one peer
+  it exchanges datagrams with), forbids `connect_mode: on-tcp-connect` and
+  port-0 `listen`, and `local.remote` is rejected for tcp tunnels.
+  Optional `rssp2.policy`, `rssp2.queue_bytes`, `rssp2.period`,
+  `rssp2.max_dts_per_tick`, `rssp2.connect_from`, `connect_mode`,
+  `rssp2.alepkt_version`, `rssp2.application_type`, `rssp2.service_class`,
+  `rssp2.n_r_flag`. Defaults replace / 4 MiB /
   10 ms / 128, `connect_mode` on-start, ALE header 0 / 0x10 / 3 / 1;
-  `connect_from` defaults to nil (OS-chosen source). It accepts only a literal
+  `rssp2.connect_from` defaults to nil (OS-chosen source). It accepts only a literal
   `IPv4:port` (`netip.ParseAddrPort`), rejects `0.0.0.0`, port 0, hostnames,
   IPv6 and a duplicate (source, peer) pair, and becomes
   `engine.Config.LocalAddr`. One source port may serve tunnels whose peers
@@ -139,12 +148,17 @@ it is the oracle.
   AU2 is advisory: `au2Issues` classifies every field mismatch, `warnf` logs
   it through `Config.Warnf`, and the handshake continues with RA from the
   packet. The peer's AU3 check and the local AR check remain the gates.
-- `internal/appnet/` — the local app listener: `replace`/`reject` policy,
-  bounded send `Queue` (with `Discard` for app-driven teardown), synchronous
-  delivery to the local app (slow local app = backpressure), `WaitForApp` so
-  early peer data is not discarded, `HasApp`, `DropCurrent` (a failed delivery
-  write drops only that app connection), and `EOFEndsApp` (set in on-tcp-connect mode so
-  a clean FIN releases the secure connection).
+- `internal/appnet/` — the local app side behind the `Local` interface:
+  `Server` (tcp-server) with `replace`/`reject` policy, bounded send `Queue`
+  (with `Discard` for app-driven teardown), synchronous delivery to the
+  local app (slow local app = backpressure), `WaitForApp` so early peer data
+  is not discarded, `HasApp`, `DropCurrent` (a failed delivery write drops
+  only that app connection), and `EOFEndsApp` (set in on-tcp-connect mode so
+  a clean FIN releases the secure connection); `UDPServer` (udp) bound to
+  `local.listen`, single configured `local.remote`, byte-stream queueing
+  (`Queue.PushDropOldest` evicts the oldest chunks on overflow instead of
+  blocking, since UDP cannot backpressure), sendto failures counted not
+  retried, and a `Dropped()` byte counter published as `dropped_bytes`.
 - `internal/status/` — multi-tunnel JSON status document
   (`Document`/`State`), written atomically through a mutex-protected `Store`
   each time a tunnel changes state.

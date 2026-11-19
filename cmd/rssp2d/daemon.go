@@ -41,7 +41,11 @@ func runDaemon(ctx context.Context, cfg *config.Config, statusPath string) int {
 		fmt.Fprintf(os.Stderr, "rssp2d: status file: %v\n", err)
 	}
 	for _, t := range tunnels {
-		t.logf("local app listener on %s", t.app.Addr())
+		if t.udp != nil {
+			t.logf("local app listener on %s (udp, remote %s)", t.app.Addr(), t.cfg.LocalRemote)
+		} else {
+			t.logf("local app listener on %s", t.app.Addr())
+		}
 		t.logf("starting: peer %s local %08x remote %08x SaF %d", t.cfg.Peer, t.cfg.LocalID, t.cfg.RemoteID, t.cfg.SAF)
 	}
 
@@ -67,12 +71,15 @@ func runDaemon(ctx context.Context, cfg *config.Config, statusPath string) int {
 	return 0
 }
 
-// tunnel is one local app listener plus one peer connection.
+// tunnel is one local app connection plus one peer connection.
 type tunnel struct {
 	cfg   config.Tunnel
 	eng   engine.Config
 	queue *appnet.Queue
-	app   *appnet.Server
+	app   appnet.Local
+	// udp is the same object as app when local.type udp, kept for the
+	// loss counter the status page publishes.
+	udp   *appnet.UDPServer
 	store *status.Store
 	logf  func(string, ...any)
 	st    status.State
@@ -88,12 +95,16 @@ func newTunnel(tc config.Tunnel) (*tunnel, error) {
 		cfg:   tc,
 		queue: appnet.NewQueue(tc.QueueBytes, engine.MaxDTDataLen),
 		st: status.State{
-			State:    "starting",
-			Peer:     tc.Peer,
-			LocalID:  fmt.Sprintf("%08x", tc.LocalID),
-			RemoteID: fmt.Sprintf("%08x", tc.RemoteID),
-			SAF:      tc.SAF,
+			State:     "starting",
+			LocalType: tc.LocalType,
+			Peer:      tc.Peer,
+			LocalID:   fmt.Sprintf("%08x", tc.LocalID),
+			RemoteID:  fmt.Sprintf("%08x", tc.RemoteID),
+			SAF:       tc.SAF,
 		},
+	}
+	if tc.LocalRemote != nil {
+		t.st.Remote = tc.LocalRemote.String()
 	}
 	if tc.ConnectFrom != nil {
 		t.st.ConnectFrom = tc.ConnectFrom.String()
@@ -120,6 +131,19 @@ func newTunnel(tc config.Tunnel) (*tunnel, error) {
 		// AU2 mismatches are warnings, not failures; keep Logf nil so packet
 		// hex logging stays off unless a debugger sets it.
 		Warnf: t.logf,
+	}
+	if tc.LocalType == config.LocalTypeUDP {
+		udp, err := appnet.ListenUDP(tc.Listen, appnet.UDPOptions{
+			Remote: tc.LocalRemote,
+			Queue:  t.queue,
+			Logf:   t.logf,
+		})
+		if err != nil {
+			return nil, err
+		}
+		t.app, t.udp = udp, udp
+		t.st.Listen = udp.Addr().String()
+		return t, nil
 	}
 	app, err := appnet.Listen(tc.Listen, appnet.Options{
 		Policy:        tc.Policy,
@@ -153,12 +177,17 @@ func (t *tunnel) onAppGone(net.Conn) {
 	if cancel == nil {
 		return
 	}
-	t.logf("local app closed; releasing the secure connection")
+	// runSession's context watcher sends the DI and logs the release when
+	// it is on the wire.
+	t.logf("local app closed")
 	cancel()
 }
 
 func (t *tunnel) publish() {
 	t.st.QueueBytes = t.queue.Depth()
+	if t.udp != nil {
+		t.st.DroppedBytes = t.udp.Dropped()
+	}
 	if err := t.store.Set(t.cfg.Name, t.st); err != nil {
 		t.logf("status: %v", err)
 	}
@@ -206,7 +235,12 @@ func (t *tunnel) connectAndServe(ctx context.Context) (bool, error) {
 	t.curSession = sess
 	t.mu.Unlock()
 
-	err = runSession(ctx, sess, t.queue, t.app, t.cfg.Period, t.cfg.MaxDTsPerTick, t.logf)
+	diText := "DI sent"
+	if t.cfg.ConnectMode == config.ConnectOnTCPConnect {
+		// The app-driven release also ends this app's cycle.
+		diText = "DI sent and connection released"
+	}
+	err = runSession(ctx, sess, t.queue, t.app, t.cfg.Period, t.cfg.MaxDTsPerTick, t.logf, diText)
 
 	t.mu.Lock()
 	t.curSession = nil
@@ -322,7 +356,7 @@ func (t *tunnel) runOnTCPConnect(ctx context.Context) {
 // runSession drives one established secure connection until it fails or ctx
 // ends. One goroutine schedules outgoing DTs; one receives, validates and
 // delivers incoming DTs.
-func runSession(ctx context.Context, sess *engine.Session, queue *appnet.Queue, app *appnet.Server, period time.Duration, maxPerTick int, logf func(string, ...any)) error {
+func runSession(ctx context.Context, sess *engine.Session, queue *appnet.Queue, app appnet.Local, period time.Duration, maxPerTick int, logf func(string, ...any), diText string) error {
 	r := &runner{
 		sess:       sess,
 		queue:      queue,
@@ -339,7 +373,11 @@ func runSession(ctx context.Context, sess *engine.Session, queue *appnet.Queue, 
 		// moment to leave the socket first, and still unblocks a receiver
 		// waiting in ReadPacket.
 		sess.Conn.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
-		sess.DisconnectAndClose(0, 0)
+		if err := sess.DisconnectAndClose(0, 0); err != nil {
+			logf("DI send failed: %v", err)
+		} else {
+			logf("%s", diText)
+		}
 	})
 	defer stop()
 
@@ -354,7 +392,7 @@ func runSession(ctx context.Context, sess *engine.Session, queue *appnet.Queue, 
 type runner struct {
 	sess       *engine.Session
 	queue      *appnet.Queue
-	app        *appnet.Server
+	app        appnet.Local
 	period     time.Duration
 	maxPerTick int
 	logf       func(string, ...any)
